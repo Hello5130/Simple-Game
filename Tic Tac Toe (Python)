@@ -1,0 +1,383 @@
+#[UPD] 4/25/2026
+import random
+import customtkinter as ctk
+from tkinter import messagebox  # kept for fallback if needed
+import tkinter as tk
+
+# Appearance
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
+
+# Game state
+current_player = "X"
+board = [""] * 9
+buttons = []
+x_score = 0
+o_score = 0
+draws = 0
+
+# Settings defaults
+mode = "Single Player"
+difficulty = "Hard"
+ai_side = "O"
+human_side = "X"
+
+# --- Notification utilities ---
+def show_modal(title: str, message: str, kind: str = "info") -> bool:
+    """
+    Show a styled modal dialog. Returns True if user confirms (OK/Yes), False if cancelled.
+    kind: "info", "success", "warn"
+    """
+    modal = ctk.CTkToplevel(root)
+    modal.transient(root)
+    modal.grab_set()
+    modal.geometry("360x160")
+    modal.title(title)
+    modal.resizable(False, False)
+
+    # Header color by kind
+    header_color = {"info": "#4d79ff", "success": "#28a745", "warn": "#ff4d4d"}.get(kind, "#4d79ff")
+    header = ctk.CTkFrame(modal, fg_color=header_color)
+    header.pack(fill="x")
+    ctk.CTkLabel(header, text=title, font=ctk.CTkFont(size=16, weight="bold"), text_color="white").pack(padx=12, pady=10)
+
+    body = ctk.CTkFrame(modal)
+    body.pack(fill="both", expand=True, padx=12, pady=10)
+    ctk.CTkLabel(body, text=message, wraplength=320, justify="left").pack(pady=(0, 12))
+
+    result = {"value": False}
+
+    def on_ok():
+        result["value"] = True
+        modal.destroy()
+
+    def on_cancel():
+        result["value"] = False
+        modal.destroy()
+
+    btn_frame = ctk.CTkFrame(body, fg_color="transparent")
+    btn_frame.pack(fill="x", pady=(4, 0))
+    ok_btn = ctk.CTkButton(btn_frame, text="OK", command=on_ok, width=90, fg_color=header_color)
+    ok_btn.pack(side="right", padx=(0, 6))
+    cancel_btn = ctk.CTkButton(btn_frame, text="Cancel", command=on_cancel, width=90)
+    cancel_btn.pack(side="right", padx=(0, 6))
+
+    # Center modal over root
+    root_x = root.winfo_rootx()
+    root_y = root.winfo_rooty()
+    root_w = root.winfo_width()
+    root_h = root.winfo_height()
+    modal.update_idletasks()
+    w = modal.winfo_width()
+    h = modal.winfo_height()
+    modal.geometry(f"+{root_x + (root_w - w)//2}+{root_y + (root_h - h)//2}")
+
+    modal.wait_window()
+    return result["value"]
+
+def show_toast(message: str, duration_ms: int = 1400):
+    """
+    Show a small non-blocking toast at bottom-right of the main window.
+    """
+    toast = tk.Toplevel(root)
+    toast.overrideredirect(True)
+    toast.attributes("-topmost", True)
+    toast.attributes("-alpha", 0.0)  # start transparent for fade-in
+
+    frame = ctk.CTkFrame(toast, corner_radius=8)
+    frame.pack(fill="both", expand=True)
+    ctk.CTkLabel(frame, text=message, font=ctk.CTkFont(size=12)).pack(padx=12, pady=8)
+
+    # Position bottom-right relative to root
+    root.update_idletasks()
+    rx = root.winfo_rootx()
+    ry = root.winfo_rooty()
+    rw = root.winfo_width()
+    rh = root.winfo_height()
+    tw = 220
+    th = 50
+    x = rx + rw - tw - 16
+    y = ry + rh - th - 16
+    toast.geometry(f"{tw}x{th}+{x}+{y}")
+
+    # Fade-in
+    alpha = 0.0
+    step = 0.08
+    def fade_in():
+        nonlocal alpha
+        alpha += step
+        if alpha >= 1.0:
+            toast.attributes("-alpha", 1.0)
+            root.after(duration_ms, fade_out)
+        else:
+            toast.attributes("-alpha", alpha)
+            root.after(30, fade_in)
+
+    def fade_out():
+        nonlocal alpha
+        alpha -= step
+        if alpha <= 0.0:
+            toast.destroy()
+        else:
+            toast.attributes("-alpha", alpha)
+            root.after(30, fade_out)
+
+    fade_in()
+
+# --- UI helpers ---
+def update_scoreboard():
+    lbl_x.configure(text=f"X: {x_score}")
+    lbl_o.configure(text=f"O: {o_score}")
+    lbl_draws.configure(text=f"Draws: {draws}")
+
+def update_turn_label():
+    lbl_turn.configure(text=f"Current turn: {current_player}")
+
+# --- Game logic (same as before, but using new notifications) ---
+def check_winner_board(b):
+    winning_combinations = [
+        [0,1,2],[3,4,5],[6,7,8],
+        [0,3,6],[1,4,7],[2,5,8],
+        [0,4,8],[2,4,6],
+    ]
+    for a,b1,c in winning_combinations:
+        if b[a] == b[b1] == b[c] != "":
+            return b[a]
+    if "" not in b:
+        return "Draw"
+    return None
+
+def disable_all_buttons():
+    for btn in buttons:
+        btn.configure(state="disabled")
+
+def enable_all_buttons():
+    for i, btn in enumerate(buttons):
+        btn.configure(state="normal", text="", text_color="black")
+
+def make_move(index, player):
+    board[index] = player
+    color = "red" if player == "X" else "blue"
+    buttons[index].configure(text=player, state="disabled", text_color=color)
+    show_toast(f"{player} placed", duration_ms=900)
+
+def on_click(index):
+    global current_player, x_score, o_score, draws
+    if board[index] != "":
+        return
+    make_move(index, current_player)
+    winner = check_winner_board(board)
+    if winner:
+        if winner == "Draw":
+            draws += 1
+            show_modal("Draw", "It's a draw! Try again.", kind="info")
+        else:
+            if winner == "X":
+                x_score += 1
+            else:
+                o_score += 1
+            show_modal("Game Over", f"Player {winner} wins!", kind="success")
+        update_scoreboard()
+        disable_all_buttons()
+        return
+
+    if mode == "Single Player":
+        if current_player == human_side:
+            current_player = ai_side
+            update_turn_label()
+            root.update_idletasks()
+            show_toast("AI thinking...", duration_ms=700)
+            root.after(300, ai_move)
+            return
+
+    current_player = "O" if current_player == "X" else "X"
+    update_turn_label()
+
+def ai_move():
+    global current_player, x_score, o_score, draws
+    if check_winner_board(board):
+        return
+
+    empties = [i for i, v in enumerate(board) if v == ""]
+    move = None
+    if difficulty == "Easy":
+        move = random.choice(empties) if empties else None
+    elif difficulty == "Medium":
+        if random.random() < 0.5:
+            move = random.choice(empties) if empties else None
+        else:
+            _, move = minimax(board, ai_side)
+    else:
+        _, move = minimax(board, ai_side)
+
+    if move is None and empties:
+        move = random.choice(empties)
+
+    if move is not None:
+        make_move(move, ai_side)
+
+    winner = check_winner_board(board)
+    if winner:
+        if winner == "Draw":
+            draws += 1
+            show_modal("Draw", "It's a draw! Try again.", kind="info")
+        else:
+            if winner == "X":
+                x_score += 1
+            else:
+                o_score += 1
+            show_modal("Game Over", f"Player {winner} wins!", kind="success")
+        update_scoreboard()
+        disable_all_buttons()
+        return
+
+    current_player = human_side
+    update_turn_label()
+
+def minimax(b, player):
+    winner = check_winner_board(b)
+    if winner == ai_side:
+        return 1, None
+    elif winner == human_side:
+        return -1, None
+    elif winner == "Draw":
+        return 0, None
+
+    moves = []
+    for i in range(9):
+        if b[i] == "":
+            b[i] = player
+            score, _ = minimax(b, human_side if player == ai_side else ai_side)
+            moves.append((score, i))
+            b[i] = ""
+
+    if player == ai_side:
+        best = max(moves, key=lambda x: x[0])
+    else:
+        best = min(moves, key=lambda x: x[0])
+    return best
+
+def reset_game():
+    global current_player, board
+    current_player = "X"
+    board = [""] * 9
+    enable_all_buttons()
+    update_turn_label()
+    if mode == "Single Player" and ai_side == "X":
+        current_player = "X"
+        update_turn_label()
+        root.after(200, ai_move)
+
+def new_game():
+    global x_score, o_score, draws
+    # Use modal for confirmation
+    confirm = show_modal("New Game", "Start a new game? This will clear scores. Continue?", kind="warn")
+    if not confirm:
+        return
+    x_score = 0
+    o_score = 0
+    draws = 0
+    update_scoreboard()
+    reset_game()
+    show_toast("New game started", duration_ms=1000)
+
+# Settings callbacks
+def on_mode_change(choice):
+    global mode
+    mode = choice
+    reset_game()
+
+def on_difficulty_change(choice):
+    global difficulty
+    difficulty = choice
+
+def on_ai_side_change(choice):
+    global ai_side, human_side
+    ai_side = choice
+    human_side = "O" if ai_side == "X" else "X"
+    reset_game()
+
+def clear_scores():
+    global x_score, o_score, draws
+    x_score = o_score = draws = 0
+    update_scoreboard()
+    show_toast("Scores cleared", duration_ms=900)
+
+# --- GUI setup ---
+root = ctk.CTk()
+root.title("Tic Tac Toe")
+root.geometry("380x520")
+root.resizable(False, False)
+
+header = ctk.CTkLabel(root, text="Tic Tac Toe", font=ctk.CTkFont(size=20, weight="bold"))
+header.pack(pady=(12, 4))
+
+lbl_turn = ctk.CTkLabel(root, text=f"Current turn: {current_player}", font=ctk.CTkFont(size=14))
+lbl_turn.pack(pady=(0, 8))
+
+score_frame = ctk.CTkFrame(root)
+score_frame.pack(pady=(0, 10), padx=12, fill="x")
+
+lbl_x = ctk.CTkLabel(score_frame, text=f"X: {x_score}", font=ctk.CTkFont(size=12, weight="bold"))
+lbl_x.grid(row=0, column=0, padx=12, pady=8)
+
+lbl_o = ctk.CTkLabel(score_frame, text=f"O: {o_score}", font=ctk.CTkFont(size=12, weight="bold"))
+lbl_o.grid(row=0, column=1, padx=12, pady=8)
+
+lbl_draws = ctk.CTkLabel(score_frame, text=f"Draws: {draws}", font=ctk.CTkFont(size=12, weight="bold"))
+lbl_draws.grid(row=0, column=2, padx=12, pady=8)
+
+btn_clear_scores = ctk.CTkButton(score_frame, text="Clear Scores", command=clear_scores, width=110)
+btn_clear_scores.grid(row=0, column=3, padx=8)
+
+board_frame = ctk.CTkFrame(root)
+board_frame.pack(pady=8, padx=12)
+
+for i in range(9):
+    r = i // 3
+    c = i % 3
+    btn = ctk.CTkButton(
+        board_frame,
+        text="",
+        width=90,
+        height=90,
+        font=ctk.CTkFont(size=24, weight="bold"),
+        command=lambda i=i: on_click(i),
+    )
+    btn.grid(row=r, column=c, padx=6, pady=6)
+    buttons.append(btn)
+
+settings_frame = ctk.CTkFrame(root)
+settings_frame.pack(pady=12, padx=12, fill="x")
+
+ctk.CTkLabel(settings_frame, text="Mode:", anchor="w").grid(row=0, column=0, sticky="w", padx=8, pady=(8,4))
+mode_menu = ctk.CTkOptionMenu(settings_frame, values=["Single Player", "Two Players"], command=on_mode_change)
+mode_menu.set(mode)
+mode_menu.grid(row=0, column=1, padx=8, pady=(8,4))
+
+ctk.CTkLabel(settings_frame, text="Difficulty:", anchor="w").grid(row=1, column=0, sticky="w", padx=8, pady=4)
+diff_menu = ctk.CTkOptionMenu(settings_frame, values=["Easy", "Medium", "Hard"], command=on_difficulty_change)
+diff_menu.set(difficulty)
+diff_menu.grid(row=1, column=1, padx=8, pady=4)
+
+ctk.CTkLabel(settings_frame, text="AI Side:", anchor="w").grid(row=2, column=0, sticky="w", padx=8, pady=4)
+ai_menu = ctk.CTkOptionMenu(settings_frame, values=["X", "O"], command=on_ai_side_change)
+ai_menu.set(ai_side)
+ai_menu.grid(row=2, column=1, padx=8, pady=4)
+
+controls_frame = ctk.CTkFrame(root)
+controls_frame.pack(pady=8, padx=12, fill="x")
+
+btn_new = ctk.CTkButton(controls_frame, text="New Game", command=new_game, fg_color="#ff4d4d")
+btn_new.grid(row=0, column=0, padx=8, pady=8)
+
+btn_reset_board = ctk.CTkButton(controls_frame, text="Reset Board", command=reset_game)
+btn_reset_board.grid(row=0, column=1, padx=8, pady=8)
+
+update_scoreboard()
+if mode == "Single Player" and ai_side == "X":
+    current_player = "X"
+    update_turn_label()
+    root.after(300, ai_move)
+
+root.mainloop()
